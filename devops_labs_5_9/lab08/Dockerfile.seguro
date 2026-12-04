@@ -1,0 +1,10 @@
+FROM eclipse-temurin:25-jdk AS build
+WORKDIR /app
+COPY . .
+RUN echo compilacion-demo
+FROM eclipse-temurin:25-jre
+RUN useradd -r -u 10001 appuser
+USER appuser
+COPY --from=build /app /app
+EXPOSE 7070
+CMD ["java", "-version"]

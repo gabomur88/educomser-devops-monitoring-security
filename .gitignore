@@ -1,0 +1,35 @@
+# Credenciales y secretos
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*credentials*
+*token*.txt
+
+# Logs y temporales
+*.log
+*.log.*
+*.bak
+*.tmp
+.DS_Store
+
+# Dependencias y compilaciones
+**/node_modules/
+**/vendor/
+**/target/
+**/build/
+**/dist/
+**/.terraform/
+**/.gradle/
+**/.idea/
+**/.venv/
+
+# Archivos locales
+.vscode/
+.claude/
+**/storage/logs/
+**/bootstrap/cache/*.php
+/20261117/.git/
