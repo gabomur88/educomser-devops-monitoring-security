@@ -31,13 +31,6 @@ jobs:
         java-version: '25'
         distribution: temurin
         cache: maven
-    - name: Instalando Snyk CLI
-      run: npm install -g snyk
-    - name: Escaneo de dependencias Snyk
-      continue-on-error: true
-      env:
-        SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
-      run: snyk test --all-projects --severity-threshold=medium
     - name: Trivy Filesystem Scan (SAST + config)
       uses: aquasecurity/trivy-action@v0.36.0
       with:
@@ -55,11 +48,6 @@ jobs:
         output-file: producto-sbom.json
         upload-artifact: false
         upload-release-assets: false
-    - name: Escaneo Snyk SBOM producto-service
-      continue-on-error: true
-      env:
-        SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
-      run: snyk sbom test --experimental --file=producto-sbom.json -d || true
     - name: SBOM pedido-service
       uses: anchore/sbom-action@v0.15.11
       with:
@@ -68,11 +56,6 @@ jobs:
         output-file: pedido-sbom.json
         upload-artifact: false
         upload-release-assets: false
-    - name: Escaneo Snyk SBOM pedido-service
-      continue-on-error: true
-      env:
-        SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
-      run: snyk sbom test --experimental --file=pedido-sbom.json -d || true
     - name: Upload SBOM producto-service
       uses: actions/upload-artifact@v7.0.2
       with:
