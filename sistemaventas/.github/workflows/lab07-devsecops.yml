@@ -1,0 +1,204 @@
+# This workflow will build a Java project with Maven, and cache/restore any dependencies to improve the workflow execution time
+# For more information see: https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-java-with-maven
+
+# This workflow uses actions that are not certified by GitHub.
+# They are provided by a third-party and are governed by
+# separate terms of service, privacy policy, and support
+# documentation.
+
+name: LAB07 - DevSecOps SistemaVentas
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+  id-token: write
+  packages: write
+jobs:
+  build:
+
+    runs-on: ubuntu-latest
+    services:
+      producto-db:
+        image: postgres:15
+        env:
+          POSTGRES_USER: ${{ secrets.DB_USERNAME }}
+          POSTGRES_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          POSTGRES_DB: productodb
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U $$POSTGRES_USER"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+    - uses: actions/checkout@v6.1.0
+    - name: Set up JDK 25
+      uses: actions/setup-java@v6.2.0
+      with:
+        java-version: '25'
+        distribution: 'temurin'
+        cache: maven
+    # --------------------------------------------------------
+    #  Seguridad sobre el código (SAST + Dependency)
+    # --------------------------------------------------------
+    - name: Instalando Snyk CLI
+      run: npm install -g snyk
+    - name: Escaneo de dependencias Snyk
+      continue-on-error: true
+      env:
+        SNYK_TOKEN:  ${{ secrets.SNYK_TOKEN }}
+      run: snyk test --all-projects --severity-threshold=medium
+    - name: Trivy Filesystem Scan (SAST + config)
+      uses: aquasecurity/trivy-action@v0.36.0
+      with:
+        scan-type: 'fs'
+        scan-ref: '.'
+        ignore-unfixed: true
+        severity: 'HIGH,CRITICAL'
+        
+      
+    - name: Build with Maven solo los módulos (sin tests)
+      run: mvn -B -pl producto-service,pedido-service -am clean package -DskipTests
+    
+    # --------------------------------------------------------
+    # SBOM - Generación de Software Bill of Materials
+    # --------------------------------------------------------
+
+    - name: SBOM producto-service
+      uses: anchore/sbom-action@v0.15.11
+      with:
+        path: producto-service
+        format: cyclonedx-json
+        output-file: producto-sbom.json
+        upload-artifact: false
+        upload-release-assets: false
+    - name: Escaneo Snyk SBOM producto-service
+      continue-on-error: true
+      env:
+        SNYK_TOKEN:  ${{ secrets.SNYK_TOKEN }}
+      run: snyk sbom test --experimental --file=producto-sbom.json -d || true
+    - name: SBOM pedido-service
+      uses: anchore/sbom-action@v0.15.11
+      with:
+        path: pedido-service
+        format: cyclonedx-json
+        output-file: pedido-sbom.json
+        upload-artifact: false
+        upload-release-assets: false
+    - name: Escaneo Snyk SBOM pedido-service
+      continue-on-error: true
+      env:
+        SNYK_TOKEN:  ${{ secrets.SNYK_TOKEN }}
+      run: snyk sbom test --experimental --file=pedido-sbom.json -d || true
+    # --------------------------------------------------------
+    # Subida de SBOM como artefactos de GitHub
+    # --------------------------------------------------------
+
+    - name: Upload SBOM producto-service
+      uses: actions/upload-artifact@v7.0.2
+      with:
+        name: producto-service-sbom
+        path: producto-sbom.json
+        retention-days: 5
+    
+    - name: Upload SBOM pedido-service
+      uses: actions/upload-artifact@v7.0.2
+      with:
+        name: pedido-service-sbom
+        path: pedido-sbom.json
+        retention-days: 5
+    
+    # --------------------------------------------------------
+    #  Integrando SBOM con Trivy y reportandolo con SARIF
+    # --------------------------------------------------------
+    - name: Generar SBOM con Trivy (CycloneDX)
+      run: trivy fs . --format cyclonedx --output producto-trivy-sbom.json
+    - name: Generar SBOM con Trivy (CycloneDX)
+      run: trivy fs . --format cyclonedx --output pedido-trivy-sbom.json
+    - name: Trivy SBOM -> SARIF
+      run: trivy sbom producto-trivy-sbom.json --format sarif --output producto-trivy-sbom.sarif
+    - name: Subiendo con Sarif a GitHub Security
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: producto-trivy-sbom.sarif
+        category: producto-service
+    - name: Upload SARIF artifact
+      uses: actions/upload-artifact@v7.0.2
+      with:
+        name: archivos-sarif
+        path: "*.sarif"
+        retention-days: 5
+    # --------------------------------------------------------
+    #  Levantar PRODUCTO-SERVICE
+    # --------------------------------------------------------
+    - name: Inicializando producto-service
+      env:
+        SPRING_DATASOURCE_USERNAME: ${{ secrets.DB_USERNAME }}
+        SPRING_DATASOURCE_PASSWORD: ${{ secrets.DB_PASSWORD }}
+      run: |
+        cd producto-service
+        nohup java -jar target/*.jar \
+        --server.port=7070 \
+        --spring.datasource.url=jdbc:postgresql://localhost:5432/productodb \
+        > ../logs/producto-service.log 2>&1 &
+    # --------------------------------------------------------
+    #  Creando imagenes Docker de los microservicios
+    # --------------------------------------------------------
+    - name: Construyendo imagenes Docker
+      run: |
+        docker build -t producto-service:v1 --build-arg SERVICE_NAME=producto-service -f producto-service/Dockerfile .
+        docker build -t pedido-service:v1 --build-arg SERVICE_NAME=pedido-service -f pedido-service/Dockerfile .
+    # --------------------------------------------------------
+    #  Escaneo de imagenes con Trivy (Vulnerability Scan)
+    # --------------------------------------------------------
+    - name: Escaneo de imagen producto-service
+      uses: aquasecurity/trivy-action@v0.36.0
+      with:
+        scan-type: image
+        image-ref: 'producto-service:v1'
+        ignore-unfixed: true
+        severity: 'HIGH,CRITICAL'
+    - name: Escaneo de imagen pedido-service
+      uses: aquasecurity/trivy-action@v0.36.0
+      with:
+        scan-type: image
+        image-ref: 'pedido-service:v1'
+        ignore-unfixed: true
+        severity: 'HIGH,CRITICAL'
+    - name: Esperar hasta que el servicio esté listo
+      run: sleep 25
+    #- name: Ejecutando pruebas de integración (multi módulo)
+    #  env:
+    #    PRODUCTO_SERVICE_URL: https://localhost:7070
+    #    PEDIDO_SERVICE_URL: https://localhost:7071
+    #  run: mvn -B test -pl producto-service,pedido-service
+    
+    # --------------------------------------------------------
+    #  Hardening: OPA (Open Policy Agent) - Validación de políticas de seguridad sobre Dockerfiles
+    # --------------------------------------------------------
+
+    - name: Instalar Conftest
+      run: |
+        curl -L https://github.com/open-policy-agent/conftest/releases/download/v0.71.1/conftest_0.71.1_Linux_x86_64.tar.gz \
+        | tar zx
+        sudo mv conftest /usr/local/bin
+        conftest --version
+    - name: Validando las políticas
+      run: |
+        conftest verify --policy policy
+    - name: Debug del parser output del Dockerfile
+      run: |
+        echo "=== parser producto-service ==="
+        conftest parse --parser dockerfile producto-service/Dockerfile
+        echo "=== parser pedido-service ==="
+        conftest parse --parser dockerfile pedido-service/Dockerfile
+    - name: Verificando políticas de seguridad sobre Dockerfiles
+      run: |
+        echo "=== test producto-service ==="
+        conftest test --policy policy --parser dockerfile producto-service/Dockerfile --output json
+        echo "=== test pedido-service ==="
+        conftest test --policy policy --parser dockerfile pedido-service/Dockerfile --output json
