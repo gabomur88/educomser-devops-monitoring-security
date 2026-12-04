@@ -1,3 +1,8 @@
+'on':
+  workflow_dispatch: null
+  push:
+    branches:
+    - main
 name: LAB07 - DevSecOps SistemaVentas
 permissions:
   contents: read
@@ -174,5 +179,3 @@ jobs:
     defaults:
       run:
         working-directory: sistemaventas
-'on':
-  workflow_dispatch: null
